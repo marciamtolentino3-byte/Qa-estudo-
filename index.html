@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>QA Explorer</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Sora:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#060b14;font-family:'Sora',sans-serif;color:#e0e0e0}
+::-webkit-scrollbar{width:4px}
+::-webkit-scrollbar-track{background:#060b14}
+::-webkit-scrollbar-thumb{background:#1e3a5f;border-radius:2px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{animation:spin 1s linear infinite}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.fadeUp{animation:fadeUp .3s ease forwards}
+textarea:focus,input:focus{border-color:#00d4ff!important;outline:none}
+button:active{opacity:.8}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script type="text/babel">
+const {useState,useEffect,useRef} = React;
+
+const GUIDES = {
+  surfline: {
+    name:"Surfline", emoji:"🌊",
+    areas:[
+      {name:"Login & Conta", risk:"alto", tip:"Falhas de autenticação em apps de assinatura podem expor dados de pagamento.",
+       checks:["Tenta fazer login com email/senha errados — aparece mensagem de erro clara?","Faz login correto — redireciona pro home sem demora?","Toca em 'Esqueci a senha' — recebe email e consegue redefinir?","Desloga e tenta acessar uma página premium — pede login?","Mantém sessão aberta depois de fechar e reabrir o app?"]},
+      {name:"Previsões de Surf", risk:"alto", tip:"Conteúdo principal do app — erro aqui afeta diretamente o valor da assinatura.",
+       checks:["Abre uma praia — carrega rating, altura de onda, vento e maré?","Muda o período (hoje / amanhã / 7 dias) — dados atualizam corretamente?","Toca no gráfico de ondas — mostra detalhes sem travar?","Coloca o app em modo avião e abre previsão — trata o erro graciosamente?","Dados de vento e maré estão alinhados com o horário local?"]},
+      {name:"Câmeras ao Vivo", risk:"médio", tip:"Streaming em app móvel é propenso a falha de buffer e travamento.",
+       checks:["Abre uma câmera ao vivo — carrega dentro de 5 segundos?","Troca para outra câmera sem fechar a anterior — funciona sem travar?","Deixa o vídeo rodando 2 minutos — mantém qualidade estável?","Pausa e retoma o stream — volta sem erro?","Gira o celular pro modo paisagem — vídeo se ajusta?"]},
+      {name:"Alertas e Notificações", risk:"médio", tip:"Alertas que não chegam ou chegam errados destroem a confiança do usuário.",
+       checks:["Configura alerta pra uma praia — aparece na lista de alertas?","Edita um alerta existente — salva as mudanças corretamente?","Deleta um alerta — some da lista sem precisar recarregar?","Notificações push estão habilitadas nas configurações do iOS?","Recebe alerta no horário e condição configurados?"]},
+      {name:"Interface e Navegação", risk:"baixo", tip:"Problemas de UI causam confusão e aumentam taxa de cancelamento.",
+       checks:["Busca por uma praia pelo nome — resultado aparece rápido e correto?","Mapa de praias carrega com os pins no lugar certo?","Favorita uma praia — aparece na lista de favoritos?","Botão de voltar funciona em todas as telas?","Telas carregam sem texto cortado ou botões sobrepostos?"]}
+    ],
+    pro_tip:"No Surfline, foca especialmente na consistência entre o rating mostrado na lista e o detalhe da praia. É um bug histórico que volta em ciclos."
+  },
+  kraken: {
+    name:"Kraken", emoji:"🔐",
+    areas:[
+      {name:"Autenticação & 2FA", risk:"alto", tip:"Exchange financeira — falha de auth é crítica de segurança.",
+       checks:["Login com credenciais erradas — bloqueia após tentativas? Mostra erro claro?","Login correto com 2FA ativado — solicita o código corretamente?","Código 2FA errado — rejeita e permite nova tentativa?","Sessão expira após inatividade — redireciona pro login?","Logout funciona e invalida a sessão completamente?"]},
+      {name:"Saldo e Portfólio", risk:"alto", tip:"Dados financeiros incorretos podem causar decisões erradas do usuário.",
+       checks:["Saldo total exibido bate com a soma dos ativos individuais?","Valores em USD e BTC atualizam em tempo real?","Histórico de transações carrega sem lacunas?","Troca entre ativos (BTC, ETH, USD) — valores recalculam corretamente?","Modo avião ativado — app mostra mensagem de erro ou dados desatualizados?"]},
+      {name:"Compra e Venda", risk:"alto", tip:"Fluxo de transação com dinheiro real — qualquer erro aqui é grave.",
+       checks:["Abre tela de compra — mostra preço atual e taxa antes de confirmar?","Tenta comprar com saldo insuficiente — bloqueia com mensagem clara?","Confirma uma ordem — recebe confirmação e vê na carteira?","Cancela uma ordem antes de confirmar — volta sem executar nada?","Valores com vírgula/ponto funcionam corretamente no campo de valor?"]},
+      {name:"Segurança da Conta", risk:"alto", tip:"Configurações de segurança mal implementadas são porta de entrada pra ataques.",
+       checks:["Acessa configurações de segurança — mostra dispositivos conectados?","Testa mudar senha — exige senha atual antes de aceitar nova?","Seção de API keys — lista chaves existentes com permissões visíveis?","Endereços de saque salvos — exige confirmação antes de adicionar novo?","Histórico de login mostra IPs e dispositivos corretamente?"]},
+      {name:"Navegação e Performance", risk:"médio", tip:"App lento em momentos de volatilidade é um bug funcional.",
+       checks:["Telas carregam em menos de 3 segundos em conexão normal?","Gráfico de preço carrega e responde ao toque/zoom?","Notificações de preço chegam quando configuradas?","Busca por par de trading (ex: BTC/USD) retorna resultado correto?","App não trava ao receber notificação em segundo plano?"]}
+    ],
+    pro_tip:"No Kraken, sempre testa o fluxo de 2FA com o app authenticator desincronizado de propósito. É uma das formas mais comuns de bug de auth em exchanges."
+  },
+  coinbase: {
+    name:"Coinbase", emoji:"💰",
+    areas:[
+      {name:"Onboarding & Verificação", risk:"alto", tip:"KYC mal implementado é risco regulatório e de fraude.",
+       checks:["Fluxo de cadastro completa sem travar em nenhuma etapa?","Upload de documento aceita foto tirada na hora e da galeria?","Verificação de identidade dá feedback claro de status (pendente/aprovado)?","Email de confirmação chega e o link funciona?","Usuário não verificado tenta comprar — bloqueia com explicação clara?"]},
+      {name:"Carteira & Saldo", risk:"alto", tip:"Inconsistência de saldo é o bug mais reportado em apps de crypto.",
+       checks:["Saldo em reais e em crypto estão sincronizados?","Endereço de recebimento gerado é válido e único por ativo?","QR code do endereço abre corretamente na câmera de outro app?","Transação pendente aparece no histórico com status correto?","Histórico filtra por tipo (compra/venda/envio) sem erros?"]},
+      {name:"Compra com Cartão", risk:"alto", tip:"Falha silenciosa em pagamento pode cobrar sem creditar.",
+       checks:["Tela de compra mostra valor total com taxas antes de confirmar?","Cartão recusado — app mostra mensagem de erro e não cobra?","Compra bem-sucedida — saldo atualiza imediatamente ou mostra pendente?","Limite de compra atingido — bloqueia com mensagem explicativa?","Recibo da transação está disponível no histórico?"]},
+      {name:"Segurança", risk:"alto", tip:"App financeiro sem biometria bem implementada é vulnerável.",
+       checks:["Face ID / Touch ID funciona para abrir o app?","Desativa biometria nas configurações — pede senha para confirmar?","Após 3 tentativas de biometria falha — bloqueia e pede senha?","Tela de valor do saldo esconde automaticamente ao sair do app?","Link de redefinição de senha expira após uso?"]},
+      {name:"Notificações & Alertas", risk:"médio", tip:"Notificações atrasadas de movimentação são bug grave em app financeiro.",
+       checks:["Notificação chega quando uma compra é concluída?","Alerta de preço dispara no valor configurado?","Notificações aparecem mesmo com o app fechado?","Toca na notificação — abre a tela certa dentro do app?","Desativa notificações nas configurações — para de receber?"]}
+    ],
+    pro_tip:"No Coinbase, testa especialmente o fluxo de compra com conexão instável. Muitos bugs de cobrança dupla aparecem quando a conexão cai após o débito mas antes da confirmação."
+  },
+  jibjab: {
+    name:"JibJab", emoji:"🎭",
+    areas:[
+      {name:"Criação de Ecard", risk:"alto", tip:"Criação de conteúdo é a funcionalidade core — qualquer falha aqui é crítica.",
+       checks:["Seleciona um template e chega na tela de upload de foto?","Câmera e galeria funcionam para selecionar o rosto?","Ajuste do rosto no personagem salva corretamente?","Preview do vídeo animado reproduz sem travar?","Troca o personagem depois de já ter adicionado o rosto — mantém a foto?"]},
+      {name:"Assinatura & Paywall", risk:"alto", tip:"Paywall mal implementado pode dar acesso indevido ou bloquear quem pagou.",
+       checks:["Usuário gratuito tenta feature premium — aparece tela de upgrade clara?","Fluxo de assinatura completa sem travar na etapa de pagamento?","Assinante consegue acessar todo conteúdo premium sem erro?","Restaurar compra funciona após reinstalar o app?","Cancela assinatura — acesso premium encerra na data correta?"]},
+      {name:"Compartilhamento", risk:"médio", tip:"Compartilhamento quebrado impede o uso principal do produto.",
+       checks:["Botão de compartilhar abre o menu de apps do iOS?","Link compartilhado abre o ecard corretamente no Safari?","Compartilha via WhatsApp — preview aparece antes de enviar?","Baixa o vídeo para a galeria — salva sem perder qualidade?","Envia por email direto pelo app — chega na caixa de entrada?"]},
+      {name:"Biblioteca de Conteúdo", risk:"médio", tip:"Conteúdo que não carrega faz o usuário achar que não tem o que precisa.",
+       checks:["Categorias de templates carregam com thumbnail correto?","Busca por tema (aniversário, natal etc) retorna resultados relevantes?","Novidades aparecem na seção correta?","Favorita um template — aparece na lista de favoritos?","Conteúdo sazonal aparece na época certa?"]},
+      {name:"Performance & Mídia", risk:"médio", tip:"App de vídeo lento ou que trava na renderização perde usuário na hora.",
+       checks:["Vídeo finalizado renderiza em menos de 30 segundos?","App não trava ao processar foto de alta resolução?","Reprodução de preview em loop não drena bateria visivelmente?","Troca de conexão wifi/4G durante o carregamento — recupera sem fechar?","App volta do segundo plano sem perder o trabalho em andamento?"]}
+    ],
+    pro_tip:"No JibJab, o bug mais comum é o alinhamento do rosto quebrar silenciosamente quando o usuário gira o celular durante o ajuste. Testa isso especificamente."
+  },
+  wpt: {
+    name:"WPT", emoji:"🃏",
+    areas:[
+      {name:"Login & Conta", risk:"alto", tip:"Plataforma de poker com dinheiro real — autenticação deve ser sólida.",
+       checks:["Login com credenciais erradas — mensagem de erro aparece sem travar?","Login correto — carrega lobby sem demora?","Sessão persiste ao fechar e reabrir o app?","Recuperação de senha funciona via email?","Logout completo invalida a sessão no servidor?"]},
+      {name:"Lobby & Mesas", risk:"alto", tip:"Falha em mostrar mesas disponíveis impede o uso completo do app.",
+       checks:["Lobby carrega lista de mesas com jogadores e blinds corretos?","Filtros de buy-in e tipo de jogo funcionam sem travar?","Entra em uma mesa — sentado sem demora?","Informações da mesa (pot, blinds, posição) estão corretas?","Sai de uma mesa — volta pro lobby sem erro?"]},
+      {name:"Fluxo de Jogo", risk:"alto", tip:"Bug durante mão pode causar perda de turno e reclamação de usuário.",
+       checks:["Botões de ação (fold, call, raise) respondem ao toque sem delay?","Timer de turno aparece e conta corretamente?","Ao perder conexão durante mão — reconecta e mostra estado atual?","Pot e fichas de cada jogador atualizam após cada ação?","Showdown mostra cartas e vencedor corretamente?"]},
+      {name:"Fichas & Cashier", risk:"alto", tip:"Qualquer inconsistência em saldo de fichas é bug grave e denunciável.",
+       checks:["Saldo de fichas na conta bate com o saldo no lobby?","Compra de fichas completa e credita corretamente?","Histórico de transações está disponível e correto?","Saldo atualiza imediatamente após fim de partida?","Tela de cashier carrega sem erro em conexão 4G?"]},
+      {name:"Interface & Notificações", risk:"médio", tip:"UI confusa em app de poker causa erros de ação do usuário.",
+       checks:["Cards e fichas aparecem em tamanho legível no iPhone?","Modo paisagem funciona na mesa de jogo?","Notificação de torneio prestes a começar chega no tempo certo?","Chat da mesa envia e recebe mensagens sem atraso?","App em segundo plano mantém a conexão com a mesa?"]}
+    ],
+    pro_tip:"No WPT, o bug mais crítico pra reportar é qualquer inconsistência entre fichas ganhas e saldo exibido. Documenta com screenshot antes e depois da mão."
+  }
+};
+
+const PLATFORMS = [{id:"ios",label:"iOS"},{id:"android",label:"Android"},{id:"web",label:"Web"}];
+const FOCUS = [{id:"all",label:"Todas as áreas"},{id:"auth",label:"Login & Auth"},{id:"transactions",label:"Transações"},{id:"ui",label:"Interface"},{id:"security",label:"Segurança"}];
+
+const S = {
+  root:{fontFamily:"'Sora',sans-serif",background:"#060b14",minHeight:"100vh",color:"#e0e0e0",padding:"20px 16px 40px",maxWidth:"620px",margin:"0 auto",display:"flex",flexDirection:"column",gap:"14px"},
+  hdr:{textAlign:"center",paddingBottom:"4px"},
+  logo:{display:"flex",alignItems:"center",justifyContent:"center",gap:"10px",marginBottom:"6px"},
+  lm:{fontSize:"26px",color:"#00d4ff",fontFamily:"'JetBrains Mono',monospace"},
+  lt:{fontSize:"22px",fontWeight:"700",color:"#fff",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.5px"},
+  tg:{fontSize:"10px",color:"#6b7a8d",letterSpacing:"2px",fontFamily:"'JetBrains Mono',monospace"},
+  card:{background:"#0d1424",border:"1px solid #1e3a5f",borderRadius:"12px",padding:"18px",display:"flex",flexDirection:"column",gap:"18px"},
+  sec:{display:"flex",flexDirection:"column",gap:"10px"},
+  lbl:{fontSize:"10px",letterSpacing:"2px",color:"#00d4ff",fontFamily:"'JetBrains Mono',monospace",fontWeight:"600"},
+  appGrid:{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:"8px"},
+  appBtn:{background:"#111d2e",border:"1px solid #1e3a5f",borderRadius:"8px",padding:"10px 6px",color:"#8899aa",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:"5px",fontFamily:"'Sora',sans-serif"},
+  appOn:{background:"#0a2040",border:"1px solid #00d4ff",color:"#fff",boxShadow:"0 0 12px rgba(0,212,255,.2)"},
+  chips:{display:"flex",flexWrap:"wrap",gap:"8px"},
+  chip:{background:"#111d2e",border:"1px solid #1e3a5f",borderRadius:"20px",padding:"6px 14px",color:"#8899aa",cursor:"pointer",fontSize:"12px",fontFamily:"'Sora',sans-serif"},
+  chipOn:{background:"#0a2040",border:"1px solid #00d4ff",color:"#00d4ff"},
+  startBtn:{background:"linear-gradient(135deg,#00d4ff,#0084cc)",border:"none",borderRadius:"8px",padding:"14px",color:"#000",fontSize:"12px",fontWeight:"700",letterSpacing:"2px",fontFamily:"'JetBrains Mono',monospace",cursor:"pointer"},
+  topBar:{display:"flex",alignItems:"center",justifyContent:"space-between",background:"#0d1424",border:"1px solid #1e3a5f",borderRadius:"10px",padding:"12px 16px"},
+  timer:{fontSize:"22px",fontFamily:"'JetBrains Mono',monospace",color:"#00d4ff",fontWeight:"600",letterSpacing:"2px"},
+  progTrack:{height:"3px",background:"#1e3a5f",borderRadius:"2px",overflow:"hidden"},
+  progFill:{height:"100%",background:"linear-gradient(90deg,#00d4ff,#0084cc)",borderRadius:"2px",transition:"width .3s ease"},
+  overview:{background:"rgba(0,212,255,.05)",border:"1px solid rgba(0,212,255,.2)",borderRadius:"8px",padding:"12px 14px",fontSize:"13px",color:"#b0c0d0",lineHeight:"1.5"},
+  aTab:{display:"flex",alignItems:"center",justifyContent:"space-between",background:"#0d1424",border:"1px solid #1e3a5f",borderRadius:"8px",padding:"10px 14px",cursor:"pointer"},
+  aTabOn:{background:"#0a2040",border:"1px solid #00d4ff",boxShadow:"0 0 8px rgba(0,212,255,.15)"},
+  aCard:{background:"#0d1424",border:"1px solid #1e3a5f",borderRadius:"12px",padding:"16px",display:"flex",flexDirection:"column",gap:"12px"},
+  secTip:{display:"flex",gap:"8px",fontSize:"12px",color:"#ffa502",background:"rgba(255,165,2,.05)",border:"1px solid rgba(255,165,2,.2)",borderRadius:"6px",padding:"10px 12px",lineHeight:"1.4"},
+  cItem:{display:"flex",gap:"12px",alignItems:"flex-start",cursor:"pointer",padding:"8px 10px",borderRadius:"6px",border:"1px solid transparent"},
+  cItemOn:{background:"rgba(46,213,115,.05)",border:"1px solid rgba(46,213,115,.2)"},
+  cBox:{width:"18px",height:"18px",border:"1px solid #2a4060",borderRadius:"4px",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:"11px",color:"#2ed573",marginTop:"1px"},
+  cBoxOn:{background:"rgba(46,213,115,.2)",border:"1px solid #2ed573"},
+  notes:{background:"#0d1424",border:"1px solid #1e3a5f",borderRadius:"8px",padding:"12px 14px",color:"#e0e0e0",fontSize:"13px",fontFamily:"'Sora',sans-serif",resize:"vertical",minHeight:"70px",outline:"none",width:"100%"},
+  bugBtn:{background:"rgba(255,71,87,.1)",border:"1px solid rgba(255,71,87,.4)",borderRadius:"8px",padding:"12px",color:"#ff4757",fontSize:"11px",fontWeight:"700",letterSpacing:"2px",fontFamily:"'JetBrains Mono',monospace",cursor:"pointer",width:"100%"},
+  bugForm:{background:"#0d1424",border:"1px solid rgba(255,71,87,.3)",borderRadius:"8px",padding:"12px",display:"flex",flexDirection:"column",gap:"10px"},
+  bugInp:{background:"#060b14",border:"1px solid #1e3a5f",borderRadius:"6px",padding:"10px",color:"#e0e0e0",fontSize:"13px",fontFamily:"'Sora',sans-serif",outline:"none",resize:"none",minHeight:"60px",width:"100%"},
+  bugCancel:{background:"transparent",border:"1px solid #2a4060",borderRadius:"6px",padding:"6px 14px",color:"#6b7a8d",fontSize:"12px",cursor:"pointer",fontFamily:"'Sora',sans-serif"},
+  bugSave:{background:"rgba(255,71,87,.2)",border:"1px solid #ff4757",borderRadius:"6px",padding:"6px 14px",color:"#ff4757",fontSize:"12px",cursor:"pointer",fontFamily:"'Sora',sans-serif",fontWeight:"600"},
+  bugTag:{background:"rgba(255,71,87,.08)",border:"1px solid rgba(255,71,87,.2)",borderRadius:"6px",padding:"8px 12px",fontSize:"12px",color:"#ff8090"},
+  endBtn:{background:"transparent",border:"1px solid #1e3a5f",borderRadius:"8px",padding:"12px",color:"#6b7a8d",fontSize:"11px",letterSpacing:"2px",fontFamily:"'JetBrains Mono',monospace",cursor:"pointer"},
+  statBox:{flex:1,background:"#0d1424",border:"1px solid #1e3a5f",borderRadius:"10px",padding:"14px",textAlign:"center"},
+  proBox:{background:"rgba(0,212,255,.05)",border:"1px solid rgba(0,212,255,.2)",borderRadius:"10px",padding:"14px"},
+};
+
+function App() {
+  const [phase, setPhase] = useState("setup");
+  const [selApp, setSelApp] = useState("surfline");
+  const [selPlat, setSelPlat] = useState(["ios"]);
+  const [selFocus, setSelFocus] = useState("all");
+  const [guide, setGuide] = useState(null);
+  const [checked, setChecked] = useState({});
+  const [notes, setNotes] = useState("");
+  const [bugs, setBugs] = useState([]);
+  const [bugOpen, setBugOpen] = useState(false);
+  const [bugText, setBugText] = useState("");
+  const [areaIdx, setAreaIdx] = useState(0);
+  const [secs, setSecs] = useState(0);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (phase === "session") { ref.current = setInterval(() => setSecs(s => s+1), 1000); }
+    else clearInterval(ref.current);
+    return () => clearInterval(ref.current);
+  }, [phase]);
+
+  const fmt = s => `${String(Math.floor(s/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`;
+  const togPlat = id => setSelPlat(p => p.includes(id) ? p.filter(x=>x!==id) : [...p,id]);
+  const togCheck = (ai,qi) => { const k=`${ai}-${qi}`; setChecked(p=>({...p,[k]:!p[k]})); };
+
+  const appList = Object.values(GUIDES);
+  const totalChecks = guide ? guide.areas.reduce((s,a)=>s+a.checks.length,0) : 0;
+  const doneChecks = Object.values(checked).filter(Boolean).length;
+  const pct = totalChecks > 0 ? Math.round((doneChecks/totalChecks)*100) : 0;
+
+  const start = () => {
+    const g = GUIDES[selApp];
+    let areas = g.areas;
+    if (selFocus !== "all") {
+      const map = {auth:0, transactions:2, ui:4, security:3};
+      const idx = map[selFocus];
+      if (idx !== undefined && g.areas[idx]) areas = [g.areas[idx]];
+    }
+    setGuide({...g, areas, platforms: selPlat.join("+").toUpperCase()});
+    setAreaIdx(0); setChecked({}); setSecs(0); setPhase("session");
+  };
+
+  const addBug = () => { if(!bugText.trim()) return; setBugs(p=>[...p,bugText.trim()]); setBugText(""); setBugOpen(false); };
+  const reset = () => { setPhase("setup"); setGuide(null); setChecked({}); setNotes(""); setBugs([]); setSecs(0); setAreaIdx(0); setBugOpen(false); setBugText(""); };
+
+  const riskStyle = r => r==="alto" ? {background:"rgba(255,71,87,.15)",color:"#ff4757"} : r==="médio" ? {background:"rgba(255,165,2,.15)",color:"#ffa502"} : {background:"rgba(46,213,115,.15)",color:"#2ed573"};
+
+  if (phase === "setup") return (
+    <div style={S.root}>
+      <div style={S.hdr}><div style={S.logo}><span style={S.lm}>◉</span><span style={S.lt}>QA Explorer</span></div><div style={S.tg}>GUIA DE TESTE EXPLORATÓRIO</div></div>
+      <div style={S.card}>
+        <div style={S.sec}>
+          <div style={S.lbl}>APP A TESTAR</div>
+          <div style={S.appGrid}>
+            {appList.map(a => (
+              <button key={a.name.toLowerCase()} style={{...S.appBtn,...(selApp===a.name.toLowerCase()?S.appOn:{})}} onClick={()=>setSelApp(a.name.toLowerCase())}>
+                <span style={{fontSize:"20px"}}>{a.emoji}</span>
+                <span style={{fontSize:"11px"}}>{a.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div style={S.sec}>
+          <div style={S.lbl}>PLATAFORMA</div>
+          <div style={S.chips}>
+            {PLATFORMS.map(p=>(
+              <button key={p.id} style={{...S.chip,...(selPlat.includes(p.id)?S.chipOn:{})}} onClick={()=>togPlat(p.id)}>{p.label}</button>
+            ))}
+          </div>
+        </div>
+        <div style={S.sec}>
+          <div style={S.lbl}>FOCO</div>
+          <div style={S.chips}>
+            {FOCUS.map(f=>(
+              <button key={f.id} style={{...S.chip,...(selFocus===f.id?S.chipOn:{})}} onClick={()=>setSelFocus(f.id)}>{f.label}</button>
+            ))}
+          </div>
+        </div>
+        <button style={{...S.startBtn,...(!selPlat.length?{opacity:.4,cursor:"not-allowed"}:{})}} onClick={start} disabled={!selPlat.length}>
+          INICIAR SESSÃO →
+        </button>
+      </div>
+    </div>
+  );
+
+  if (phase === "session" && guide) {
+    const si = Math.min(areaIdx, guide.areas.length-1);
+    const area = guide.areas[si];
+    const areaDone = area.checks.filter((_,i)=>checked[`${si}-${i}`]).length;
+    return (
+      <div style={S.root}>
+        <div style={S.topBar}>
+          <div><div style={{fontSize:"15px",fontWeight:"700",color:"#fff"}}>{guide.name}</div><div style={{fontSize:"10px",color:"#6b7a8d",fontFamily:"'JetBrains Mono',monospace",marginTop:"2px"}}>{guide.platforms}</div></div>
+          <div style={S.timer}>{fmt(secs)}</div>
+          <div style={{textAlign:"right"}}><div style={{fontSize:"16px",fontWeight:"700",color:"#00d4ff",fontFamily:"'JetBrains Mono',monospace"}}>{pct}%</div><div style={{fontSize:"10px",color:"#6b7a8d"}}>coberto</div></div>
+        </div>
+        <div style={S.progTrack}><div style={{...S.progFill,width:`${pct}%`}}/></div>
+
+        <div style={{display:"flex",flexDirection:"column",gap:"6px"}}>
+          {guide.areas.map((a,i)=>{
+            const d=a.checks.filter((_,qi)=>checked[`${i}-${qi}`]).length;
+            return (
+              <button key={i} style={{...S.aTab,...(si===i?S.aTabOn:{})}} onClick={()=>setAreaIdx(i)}>
+                <div style={{display:"flex",alignItems:"center",gap:"8px"}}>
+                  <span style={{fontSize:"13px",color:si===i?"#fff":"#8899aa"}}>{a.name}</span>
+                  {d>0&&<span style={{fontSize:"10px",color:"#2ed573",fontFamily:"'JetBrains Mono',monospace"}}>{d}/{a.checks.length}</span>}
+                </div>
+                <span style={{fontSize:"10px",letterSpacing:"1px",fontFamily:"'JetBrains Mono',monospace",padding:"2px 8px",borderRadius:"4px",fontWeight:"600",...riskStyle(a.risk)}}>{a.risk}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={S.aCard} key={si}>
+          <div style={S.secTip}><span>⚡</span><span>{area.tip}</span></div>
+          <div style={{fontSize:"11px",color:"#6b7a8d",fontFamily:"'JetBrains Mono',monospace"}}>{areaDone}/{area.checks.length} VERIFICAÇÕES</div>
+          <div style={{display:"flex",flexDirection:"column",gap:"8px"}}>
+            {area.checks.map((c,qi)=>{
+              const k=`${si}-${qi}`; const on=!!checked[k];
+              return (
+                <div key={qi} style={{...S.cItem,...(on?S.cItemOn:{})}} onClick={()=>togCheck(si,qi)}>
+                  <div style={{...S.cBox,...(on?S.cBoxOn:{})}}>{on?"✓":""}</div>
+                  <span style={{fontSize:"13px",color:on?"#6b7a8d":"#c0d0e0",lineHeight:"1.4",textDecoration:on?"line-through":"none"}}>{c}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <textarea style={S.notes} placeholder="Anote o que você observar..." value={notes} onChange={e=>setNotes(e.target.value)}/>
+
+        {bugOpen ? (
+          <div style={S.bugForm}>
+            <textarea style={S.bugInp} placeholder="Descreva o bug brevemente..." value={bugText} onChange={e=>setBugText(e.target.value)} autoFocus/>
+            <div style={{display:"flex",gap:"8px",justifyContent:"flex-end"}}>
+              <button style={S.bugCancel} onClick={()=>setBugOpen(false)}>cancelar</button>
+              <button style={S.bugSave} onClick={addBug}>salvar bug</button>
+            </div>
+          </div>
+        ) : (
+          <button style={S.bugBtn} onClick={()=>setBugOpen(true)}>⚠ ENCONTREI UM BUG</button>
+        )}
+
+        {bugs.length>0&&<div style={{display:"flex",flexDirection:"column",gap:"6px"}}>{bugs.map((b,i)=><div key={i} style={S.bugTag}>⚠ {b}</div>)}</div>}
+        <button style={S.endBtn} onClick={()=>setPhase("end")}>ENCERRAR SESSÃO</button>
+      </div>
+    );
+  }
+
+  if (phase === "end") return (
+    <div style={S.root}>
+      <div style={{textAlign:"center",padding:"16px 0 8px"}}>
+        <div style={{fontSize:"20px",fontWeight:"700",color:"#fff",marginBottom:"4px"}}>Sessão encerrada</div>
+        <div style={{fontSize:"13px",color:"#00d4ff",fontFamily:"'JetBrains Mono',monospace"}}>{fmt(secs)} · {guide?.name}</div>
+      </div>
+      <div style={{display:"flex",gap:"10px"}}>
+        {[{n:doneChecks,l:"verificações"},{n:bugs.length,l:"bugs"},{n:`${pct}%`,l:"cobertura"}].map((st,i)=>(
+          <div key={i} style={S.statBox}>
+            <div style={{fontSize:"26px",fontWeight:"700",color:"#00d4ff",fontFamily:"'JetBrains Mono',monospace"}}>{st.n}</div>
+            <div style={{fontSize:"11px",color:"#6b7a8d",marginTop:"4px"}}>{st.l}</div>
+          </div>
+        ))}
+      </div>
+      {guide?.pro_tip&&<div style={S.proBox}><div style={{fontSize:"10px",color:"#00d4ff",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"2px",marginBottom:"8px"}}>PRO TIP</div><div style={{fontSize:"13px",color:"#b0c0d0",lineHeight:"1.5"}}>{guide.pro_tip}</div></div>}
+      {bugs.length>0&&(
+        <div style={{...S.card,gap:"10px",borderColor:"rgba(255,71,87,.25)"}}>
+          <div style={{fontSize:"10px",color:"#ff4757",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"2px"}}>BUGS ENCONTRADOS</div>
+          {bugs.map((b,i)=><div key={i} style={{display:"flex",gap:"12px",fontSize:"13px",color:"#c0d0e0",alignItems:"flex-start"}}><span style={{fontFamily:"'JetBrains Mono',monospace",color:"#ff4757",fontWeight:"700",flexShrink:0}}>{i+1}</span><span>{b}</span></div>)}
+        </div>
+      )}
+      {notes&&<div style={S.card}><div style={{fontSize:"10px",color:"#6b7a8d",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"2px",marginBottom:"8px"}}>ANOTAÇÕES</div><div style={{fontSize:"13px",color:"#8899aa",lineHeight:"1.6",whiteSpace:"pre-wrap"}}>{notes}</div></div>}
+      <button style={S.startBtn} onClick={reset}>NOVA SESSÃO</button>
+    </div>
+  );
+
+  return null;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
